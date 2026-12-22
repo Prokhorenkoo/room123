@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Таинственный Сказочный Лес</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            overflow: hidden; 
+            background-color: #050510; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+        }
+        canvas { display: block; }
+        
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.9);
+            pointer-events: none;
+            text-shadow: 0 0 10px #00ffcc, 0 0 20px #00ffcc;
+            z-index: 100;
+        }
+        h1 { margin: 0; font-size: 28px; letter-spacing: 3px; margin-bottom: 10px; }
+        p { font-size: 15px; max-width: 350px; line-height: 1.5; }
+        
+        #tooltip {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 20px;
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+            text-shadow: 0 0 10px black, 0 0 20px black;
+            font-weight: bold;
+            z-index: 100;
+            text-align: center;
+        }
+
+        .cursor-pointer { cursor: pointer !important; }
+        
+        #loading {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #050510;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 24px;
+            z-index: 1000;
+            flex-direction: column;
+        }
+        
+        #loading.hidden {
+            display: none;
+        }
+        
+        #debug {
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            color: #00ff00;
+            font-size: 12px;
+            font-family: monospace;
+            z-index: 1000;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            max-width: 400px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading">
+        <div>🌲 Загрузка леса...</div>
+        <div id="debug"></div>
+    </div>
+
+    <div id="ui-layer">
+        <h1>🌲 Эхо Забытых Корней</h1>
+        <p>Найди Шепчущий Мох, собери Семя Светлячка и посади его в Дупло, чтобы найти Зеркальный Осколок.</p>
+    </div>
+    <div id="tooltip"></div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        const debug = document.getElementById('debug');
+        function log(msg) {
+            console.log(msg);
+            debug.innerHTML += msg + '<br>';
+        }
+
+        try {
+            log('✅ Three.js загружен');
+            log('✅ OrbitControls загружен');
+
+            // --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
+            let scene, camera, renderer, controls;
+            let raycaster, mouse;
+            let interactables = [];
+            let particles = [];
+            
+            const gameState = {
+                hasSeed: false,
+                seedPlanted: false,
+                mossActivated: false,
+                finaleTriggered: false
+            };
+
+            let mossObj, seedObj, mirrorShard;
+            let lanternLight = null;
+
+            init();
+            animate();
+            log('✅ Сцена инициализирована');
+
+            function init() {
+                // 1. СЦЕНА
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0x050510); 
+                scene.fog = new THREE.FogExp2(0x051020, 0.035);
+                log('✅ Сцена создана');
+
+                // 2. КАМЕРА
+                camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+                camera.position.set(0, 10, 25);
+                log('✅ Камера создана');
+
+                // 3. РЕНДЕРЕР
+                renderer = new THREE.WebGLRenderer({ antialias: true });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                document.body.appendChild(renderer.domElement);
+                log('✅ Рендерер создан');
+
+                // 4. ОСВЕЩЕНИЕ
+                const ambientLight = new THREE.AmbientLight(0x4040a0, 0.6);
+                scene.add(ambientLight);
+
+                const moonLight = new THREE.DirectionalLight(0xaaccff, 0.8);
+                moonLight.position.set(10, 20, 10);
+                moonLight.castShadow = true;
+                moonLight.shadow.mapSize.width = 2048;
+                moonLight.shadow.mapSize.height = 2048;
+                scene.add(moonLight);
+                log('✅ Освещение добавлено');
+
+                // 5. ОКРУЖЕНИЕ
+                createEnvironment();
+                log('✅ Окружение создано');
+
+                // 6. ИНТЕРАКТИВНЫЕ ОБЪЕКТЫ
+                
+                // Шепчущий Мох
+                const mossGeo = new THREE.CylinderGeometry(1.5, 1.5, 0.2, 32);
+                const mossMat = new THREE.MeshStandardMaterial({ 
+                    color: 0x228822, 
+                    emissive: 0x004400,
+                    roughness: 0.8 
+                });
+                mossObj = new THREE.Mesh(mossGeo, mossMat);
+                mossObj.position.set(-4, 0.1, 2);
+                mossObj.receiveShadow = true;
+                mossObj.userData = { type: 'moss', name: 'Шепчущий Мох', originalEmissive: 0x004400 };
+                scene.add(mossObj);
+                interactables.push(mossObj);
+                log('✅ Мох создан');
+
+                // Семена Светлячков
+                const seedGeo = new THREE.SphereGeometry(0.3, 16, 16);
+                const seedMat = new THREE.MeshStandardMaterial({ 
+                    color: 0xffffaa, 
+                    emissive: 0xffff00, 
+                    emissiveIntensity: 0.8 
+                });
+                seedObj = new THREE.Mesh(seedGeo, seedMat);
+                seedObj.position.set(2, 2, 4);
+                seedObj.castShadow = true;
+                seedObj.userData = { type: 'seed', name: 'Семя Светлячка', originalEmissive: 0xffff00 };
+                
+                const seedLight = new THREE.PointLight(0xffff00, 1, 5);
+                seedObj.add(seedLight);
+                scene.add(seedObj);
+                interactables.push(seedObj);
+                log('✅ Семя создано');
+
+                // Дерево с дуплом
+                const trunkGeo = new THREE.CylinderGeometry(1, 1.2, 6, 8);
+                const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3d2817 });
+                const tree = new THREE.Mesh(trunkGeo, trunkMat);
+                tree.position.set(4, 3, -2);
+                tree.castShadow = true;
+                tree.receiveShadow = true;
+                scene.add(tree);
+
+                // Дупло
+                const hollowGeo = new THREE.SphereGeometry(0.6, 16, 16);
+                const hollowMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+                const treeHollow = new THREE.Mesh(hollowGeo, hollowMat);
+                treeHollow.position.set(0.8, 0, 0.8);
+                tree.add(treeHollow);
+                
+                // Хитбокс для клика
+                const hollowInteract = new THREE.Mesh(
+                    new THREE.SphereGeometry(1.2, 16, 16), 
+                    new THREE.MeshBasicMaterial({ visible: false })
+                );
+                hollowInteract.position.set(4.8, 3, -1.2);
+                hollowInteract.userData = { type: 'hollow', name: 'Пустое Гнездо', originalEmissive: 0x000000 };
+                scene.add(hollowInteract);
+                interactables.push(hollowInteract);
+                log('✅ Дупло создано');
+
+                // Зеркальный Осколок
+                const shardGeo = new THREE.IcosahedronGeometry(0.8, 0);
+                const shardMat = new THREE.MeshPhysicalMaterial({ 
+                    color: 0xffffff, 
+                    metalness: 0.9, 
+                    roughness: 0.1, 
+                    emissive: 0x4444ff,
+                    emissiveIntensity: 0.5
+                });
+                mirrorShard = new THREE.Mesh(shardGeo, shardMat);
+                mirrorShard.position.set(0, 1.5, -8);
+                mirrorShard.visible = false;
+                mirrorShard.userData = { type: 'shard', name: 'Зеркальный Осколок', originalEmissive: 0x4444ff };
+                scene.add(mirrorShard);
+                log('✅ Осколок создан');
+
+                // 7. RAYCASTER
+                raycaster = new THREE.Raycaster();
+                mouse = new THREE.Vector2();
+
+                window.addEventListener('resize', onWindowResize);
+                window.addEventListener('mousemove', onMouseMove);
+                window.addEventListener('click', onMouseClick);
+                log('✅ События добавлены');
+
+                // OrbitControls
+                controls = new OrbitControls(camera, renderer.domElement);
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.05;
+                controls.maxPolarAngle = Math.PI / 2 - 0.1;
+                controls.minDistance = 2;
+                controls.maxDistance = 20;
+                log('✅ OrbitControls создан');
+
+                // Скрываем экран загрузки
+                setTimeout(() => {
+                    document.getElementById('loading').classList.add('hidden');
+                    log('✅ Загрузка завершена');
+                }, 1000);
+            }
+
+            function createEnvironment() {
+                // Земля
+                const groundGeo = new THREE.PlaneGeometry(100, 100, 64, 64);
+                const posAttribute = groundGeo.attributes.position;
+                for (let i = 0; i < posAttribute.count; i++) {
+                    const z = posAttribute.getZ(i);
+                    posAttribute.setZ(i, z + Math.random() * 1.5);
+                }
+                groundGeo.computeVertexNormals();
+
+                const groundMat = new THREE.MeshStandardMaterial({ 
+                    color: 0x1a2b1a, 
+                    roughness: 1,
+                    flatShading: true
+                });
+                const ground = new THREE.Mesh(groundGeo, groundMat);
+                ground.rotation.x = -Math.PI / 2;
+                ground.receiveShadow = true;
+                scene.add(ground);
+
+                // Деревья
+                const treeGeo = new THREE.ConeGeometry(1, 4, 5);
+                const treeMat = new THREE.MeshStandardMaterial({ color: 0x0f1f0f });
+                
+                for(let i = 0; i < 30; i++) {
+                    const t = new THREE.Mesh(treeGeo, treeMat);
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = 10 + Math.random() * 30;
+                    t.position.set(Math.cos(angle) * radius, 2, Math.sin(angle) * radius);
+                    t.castShadow = true;
+                    scene.add(t);
+                }
+            }
+
+            function onMouseMove(event) {
+                mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+                checkIntersection();
+            }
+
+            function checkIntersection() {
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObjects(interactables);
+
+                if (intersects.length > 0) {
+                    const object = intersects[0].object;
+                    document.body.classList.add('cursor-pointer');
+                    
+                    if(object.material && object.material.emissive) {
+                        object.material.emissive.setHex(0x888888);
+                    }
+
+                    const tooltip = document.getElementById('tooltip');
+                    tooltip.innerText = object.userData.name;
+                    tooltip.style.opacity = 1;
+                } else {
+                    document.body.classList.remove('cursor-pointer');
+                    document.getElementById('tooltip').style.opacity = 0;
+
+                    interactables.forEach(obj => {
+                        if(obj.material && obj.material.emissive && obj.userData.originalEmissive !== undefined) {
+                            obj.material.emissive.setHex(obj.userData.originalEmissive);
+                        }
+                    });
+                }
+            }
+
+            function onMouseClick(event) {
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObjects(interactables);
+
+                if (intersects.length > 0) {
+                    const obj = intersects[0].object;
+                    handleInteraction(obj);
+                }
+            }
+
+            function handleInteraction(obj) {
+                const type = obj.userData.type;
+
+                if (type === 'moss') {
+                    if (!gameState.mossActivated) {
+                        gameState.mossActivated = true;
+                        
+                        let pulseCount = 0;
+                        const pulseInterval = setInterval(() => {
+                            if(pulseCount % 2 === 0) {
+                                obj.scale.setScalar(1.2);
+                                obj.material.emissive.setHex(0x00ff00);
+                            } else {
+                                obj.scale.setScalar(1);
+                                obj.material.emissive.setHex(0x004400);
+                            }
+                            pulseCount++;
+                        }, 200);
+
+                        setTimeout(() => {
+                            clearInterval(pulseInterval);
+                            obj.scale.setScalar(1);
+                            obj.material.emissive.setHex(0x004400);
+                        }, 1500);
+                        
+                        showTooltip("🎵 Вы слышите тихий шепот древних корней...");
+                    }
+                }
+                else if (type === 'seed') {
+                    if (!gameState.hasSeed) {
+                        gameState.hasSeed = true;
+                        scene.remove(seedObj);
+                        interactables = interactables.filter(item => item !== seedObj);
+                        showTooltip("✨ Семя собрано! Найди пустое дупло.");
+                    }
+                }
+                else if (type === 'hollow') {
+                    if (gameState.hasSeed && !gameState.seedPlanted) {
+                        gameState.seedPlanted = true;
+                        
+                        const lanternGeo = new THREE.OctahedronGeometry(0.5);
+                        const lanternMat = new THREE.MeshStandardMaterial({ 
+                            color: 0xffaa00, 
+                            emissive: 0xff5500, 
+                            emissiveIntensity: 2 
+                        });
+                        const lantern = new THREE.Mesh(lanternGeo, lanternMat);
+                        lantern.position.copy(obj.position);
+                        scene.add(lantern);
+
+                        lanternLight = new THREE.PointLight(0xffaa00, 2, 15);
+                        lanternLight.position.copy(obj.position);
+                        scene.add(lanternLight);
+
+                        scene.fog.density = 0.015;
+                        
+                        mirrorShard.visible = true;
+                        interactables.push(mirrorShard);
+
+                        showTooltip("💡 Свет отпугнул тьму. Что-то блестит вдали...");
+                    } else if (!gameState.hasSeed) {
+                        showTooltip("Нужно найти семя.");
+                    }
+                }
+                else if (type === 'shard') {
+                    if (!gameState.finaleTriggered) {
+                        startFinale();
+                    }
+                }
+            }
+
+            function showTooltip(text) {
+                const tt = document.getElementById('tooltip');
+                tt.innerText = text;
+                tt.style.opacity = 1;
+                setTimeout(() => { tt.style.opacity = 0; }, 3000);
+            }
+
+            function startFinale() {
+                gameState.finaleTriggered = true;
+                showTooltip("🎆 Магия восстановлена!");
+            }
+
+            function createFirework(origin) {
+                const particleCount = 100;
+                const geometry = new THREE.BufferGeometry();
+                const positions = [];
+                const velocities = [];
+                const colors = [];
+
+                const color = new THREE.Color();
+                color.setHSL(Math.random(), 1, 0.5);
+
+                for (let i = 0; i < particleCount; i++) {
+                    positions.push(origin.x, origin.y, origin.z);
+                    
+                    const v = new THREE.Vector3(
+                        (Math.random() - 0.5) * 0.5,
+                        (Math.random() - 0.5) * 0.5,
+                        (Math.random() - 0.5) * 0.5
+                    );
+                    velocities.push(v.x, v.y, v.z);
+                    
+                    colors.push(color.r, color.g, color.b);
+                }
+
+                geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+                geometry.userData = { velocities: velocities };
+
+                const material = new THREE.PointsMaterial({ 
+                    size: 0.2, 
+                    vertexColors: true,
+                    transparent: true,
+                    opacity: 1
+                });
+
+                const particleSystem = new THREE.Points(geometry, material);
+                scene.add(particleSystem);
+                particles.push(particleSystem);
+            }
+
+            function onWindowResize() {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+
+            let introTime = 0;
+
+            function animate() {
+                requestAnimationFrame(animate);
+
+                const time = Date.now() * 0.001;
+
+                // Интро
+                if (introTime < 1) {
+                    introTime += 0.005;
+                    const startPos = new THREE.Vector3(0, 10, 25);
+                    const endPos = new THREE.Vector3(0, 4, 10);
+                    camera.position.lerpVectors(startPos, endPos, introTime);
+                    camera.lookAt(0, 2, 0);
+                } else {
+                    controls.update();
+                }
+
+                // Анимация семени
+                if (seedObj && seedObj.parent) {
+                    seedObj.position.y = 2 + Math.sin(time * 2) * 0.2;
+                    seedObj.rotation.y += 0.01;
+                }
+                
+                // Анимация осколка
+                if (mirrorShard.visible) {
+                    mirrorShard.rotation.x += 0.02;
+                    mirrorShard.rotation.y += 0.03;
+                }
+
+                // Финал
+                if (gameState.finaleTriggered) {
+                    const shardPos = mirrorShard.position.clone().add(new THREE.Vector3(0, 1, 3));
+                    camera.position.lerp(shardPos, 0.02);
+                    camera.lookAt(mirrorShard.position);
+
+                    scene.background.lerp(new THREE.Color(0x220033), 0.01);
+                    scene.fog.color.lerp(new THREE.Color(0x220033), 0.01);
+
+                    if (Math.random() < 0.05) {
+                        const origin = mirrorShard.position.clone();
+                        origin.y += 2;
+                        origin.x += (Math.random() - 0.5) * 2;
+                        origin.z += (Math.random() - 0.5) * 2;
+                        createFirework(origin);
+                    }
+                }
+
+                // Обновление частиц
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const ps = particles[i];
+                    const positions = ps.geometry.attributes.position.array;
+                    const vels = ps.geometry.userData.velocities;
+
+                    for (let j = 0; j < positions.length; j += 3) {
+                        positions[j] += vels[j];
+                        positions[j+1] += vels[j+1];
+                        positions[j+2] += vels[j+2];
+                    }
+                    ps.geometry.attributes.position.needsUpdate = true;
+                    ps.material.opacity -= 0.01;
+
+                    if (ps.material.opacity <= 0) {
+                        scene.remove(ps);
+                        particles.splice(i, 1);
+                    }
+                }
+
+                renderer.render(scene, camera);
+            }
+
+        } catch (error) {
+            log('❌ ОШИБКА: ' + error.message);
+            log('Стек: ' + error.stack);
+        }
+    </script>
+</body>
+</html>
